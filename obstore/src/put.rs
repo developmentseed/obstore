@@ -24,6 +24,7 @@ use pyo3_object_store::{PyObjectStore, PyObjectStoreResult, PyPath};
 
 use crate::attributes::PyAttributes;
 use crate::tags::PyTagSet;
+use crate::task_locals::TaskLocalsStore;
 
 pub(crate) struct PyPutMode(PutMode);
 
@@ -388,7 +389,7 @@ pub(crate) fn put_async(
     pyo3_async_runtimes::tokio::future_into_py(py, async move {
         let result = if use_multipart {
             put_multipart_inner(
-                store.into_inner(),
+                Arc::new(TaskLocalsStore(store.into_inner())),
                 path.as_ref(),
                 file,
                 chunk_size,

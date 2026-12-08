@@ -25,6 +25,7 @@ generate-import-lib = ["pyo3/generate-import-lib"]
 
 [dependencies]
 arrow = "60.1"
+async-trait = "0.1"
 bytes = { workspace = true }
 chrono = { workspace = true }
 futures = { workspace = true }
