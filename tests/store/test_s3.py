@@ -1,12 +1,18 @@
 # ruff: noqa: PGH003
+from __future__ import annotations
 
 import pickle
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import pytest
 
+import obstore as obs
 from obstore.exceptions import BaseError, UnauthenticatedError
 from obstore.store import S3Store, from_url
+
+if TYPE_CHECKING:
+    from obstore.store import ClientConfig, S3Config
 
 
 @pytest.mark.asyncio
@@ -190,6 +196,45 @@ async def test_invalid_credential_provider_async():
     store = S3Store("bucket", credential_provider=credential_provider)  # type: ignore
     with pytest.raises(UnauthenticatedError):
         await store.list().collect_async()
+
+
+@pytest.mark.asyncio
+async def test_async_credential_provider_multipart(
+    minio_bucket: tuple[S3Config, ClientConfig],
+):
+    """Part uploads can refresh credentials through an async provider.
+
+    Multipart parts are uploaded from separate tokio tasks, which need the event loop
+    of the calling Python task to await the provider.
+    """
+    config, client_options = minio_bucket
+    config = config.copy()
+    access_key_id = config.pop("access_key_id")
+    secret_access_key = config.pop("secret_access_key")
+
+    async def credential_provider():
+        # Already expired, so every request, including each part upload, refreshes it.
+        return {
+            "access_key_id": access_key_id,
+            "secret_access_key": secret_access_key,
+            "token": None,
+            "expires_at": datetime.now(UTC),
+        }
+
+    store = S3Store(
+        config=config,
+        client_options=client_options,
+        credential_provider=credential_provider,  # type: ignore
+    )
+    chunk_size = 5 * 1024 * 1024
+    data = b"x" * (2 * chunk_size + 1)
+
+    await store.put_async("put", data, use_multipart=True, chunk_size=chunk_size)
+    assert (await store.head_async("put"))["size"] == len(data)
+
+    async with obs.open_writer_async(store, "writer", buffer_size=chunk_size) as f:
+        await f.write(data)
+    assert (await store.head_async("writer"))["size"] == len(data)
 
 
 def test_eq():

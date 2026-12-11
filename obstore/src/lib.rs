@@ -14,6 +14,7 @@ mod rename;
 mod scheme;
 mod signer;
 mod tags;
+mod task_locals;
 mod utils;
 
 use pyo3::prelude::*;
