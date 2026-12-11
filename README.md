@@ -12,7 +12,7 @@
 [pypi-img]: https://static.pepy.tech/badge/obstore/month
 [pypi-link]: https://pypi.org/project/obstore/
 
-The simplest, highest-throughput [^1] Python interface to [Amazon S3][s3], [Google Cloud Storage][gcs], [Azure Storage][azure_storage], & other S3-compliant APIs, powered by Rust.
+The simplest, highest-throughput [^1] unified Python interface to [Amazon S3][s3], [Google Cloud Storage][gcs], [Azure Storage][azure_storage], & other S3-compliant APIs, powered by Rust.
 
 [s3]: https://aws.amazon.com/s3/
 [gcs]: https://cloud.google.com/storage
