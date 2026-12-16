@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 
 use crate::attributes::PyAttributes;
 use crate::tags::PyTagSet;
+use crate::task_locals::TaskLocalsStore;
 
 #[pyfunction]
 #[pyo3(signature = (store, path, *, buffer_size=1024 * 1024, size=None))]
@@ -303,7 +304,14 @@ pub(crate) fn open_writer(
     max_concurrency: usize,
 ) -> PyObjectStoreResult<PyWritableFile> {
     Ok(PyWritableFile::new(
-        create_writer(store, path, attributes, buffer_size, tags, max_concurrency),
+        create_writer(
+            store.into_inner(),
+            path,
+            attributes,
+            buffer_size,
+            tags,
+            max_concurrency,
+        ),
         false,
     ))
 }
@@ -319,20 +327,26 @@ pub(crate) fn open_writer_async(
     max_concurrency: usize,
 ) -> PyResult<PyWritableFile> {
     Ok(PyWritableFile::new(
-        create_writer(store, path, attributes, buffer_size, tags, max_concurrency),
+        create_writer(
+            Arc::new(TaskLocalsStore(store.into_inner())),
+            path,
+            attributes,
+            buffer_size,
+            tags,
+            max_concurrency,
+        ),
         true,
     ))
 }
 
 fn create_writer(
-    store: PyObjectStore,
+    store: Arc<dyn ObjectStore>,
     path: PyPath,
     attributes: Option<PyAttributes>,
     capacity: usize,
     tags: Option<PyTagSet>,
     max_concurrency: usize,
 ) -> Arc<Mutex<Option<BufWriter>>> {
-    let store = store.into_inner();
     let mut writer = BufWriter::with_capacity(store, path.into(), capacity)
         .with_max_concurrency(max_concurrency);
     if let Some(attributes) = attributes {
