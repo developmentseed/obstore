@@ -33,6 +33,7 @@ integration.
 from __future__ import annotations
 
 import asyncio
+import sys
 import warnings
 from collections import defaultdict
 from functools import cached_property, lru_cache
@@ -46,7 +47,7 @@ import fsspec.spec
 from fsspec.implementations.local import make_path_posix
 
 from obstore import open_reader, open_writer
-from obstore.store import from_url
+from obstore.store import LocalStore, from_url
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Iterable
@@ -296,8 +297,10 @@ class FsspecStore(fsspec.asyn.AsyncFileSystem):
 
         # If the protocol doesn't require buckets, return empty bucket and full path
         if self.protocol in protocol_without_bucket:
+            # A single letter is a Windows drive (`C:/path`), not a URL scheme
+            is_url = len(parsed.scheme) > 1
             parsed_path = (
-                f"{parsed.netloc}/{parsed.path.lstrip('/')}" if parsed.scheme else path
+                f"{parsed.netloc}/{parsed.path.lstrip('/')}" if is_url else path
             )
             if self.protocol == "file":
                 parsed_path = str(make_path_posix(parsed_path))
@@ -331,6 +334,14 @@ class FsspecStore(fsspec.asyn.AsyncFileSystem):
 
     def _construct_store(self, bucket: str) -> ObjectStore:
         protocol = self.protocol if isinstance(self.protocol, str) else self.protocol[0]
+        if protocol == "file" and sys.platform == "win32":
+            # On Windows `file://` resolves to the root of the current drive, but the
+            # paths we pass to the store already include a drive letter.
+            return LocalStore(
+                automatic_cleanup=self._config_kwargs.get("automatic_cleanup", False),
+                mkdir=self._config_kwargs.get("mkdir", False),
+                fsync=self._config_kwargs.get("fsync", False),
+            )
         return from_url(
             url=f"{protocol}://{bucket}",
             config=self._config,  # type: ignore (type narrowing)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import os
+import sys
 import zipfile
 from io import UnsupportedOperation
 from pathlib import Path
@@ -19,6 +20,8 @@ from obstore.store import LocalStore
 from tests.conftest import TEST_BUCKET_NAME
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from obstore.store import ClientConfig, S3Config
 
 
@@ -316,7 +319,12 @@ def test_construct_store_cache_same_bucket_name(
 
 def test_construct_local_store_fsync():
     fs = FsspecStore("file", fsync=True)
-    assert fs._construct_store("") == LocalStore.from_url("file://", fsync=True)
+    if sys.platform == "win32":
+        # No prefix, so that paths can include any drive letter
+        expected = LocalStore(fsync=True)
+    else:
+        expected = LocalStore.from_url("file://", fsync=True)
+    assert fs._construct_store("") == expected
 
 
 def test_fsspec_filesystem_cache(
@@ -394,6 +402,52 @@ def test_split_path(fs: FsspecStore):
         "",
         "relative/path/to/file",
     )
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("C:/tmp/x.txt", "C:/tmp/x.txt"),
+        (r"C:\tmp\x.txt", r"C:\tmp\x.txt"),
+        ("D:/x.txt", "D:/x.txt"),
+        ("file:///C:/tmp/x.txt", "/C:/tmp/x.txt"),
+    ],
+)
+def test_split_path_windows_drive(path: str, expected: str):
+    fs = FsspecStore("file")
+    # `make_path_posix` depends on the platform, so check what is passed to it
+    with patch("obstore.fsspec.make_path_posix", side_effect=str) as mock_posix:
+        assert fs._split_path(path) == ("", expected)
+    mock_posix.assert_called_once_with(expected)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
+@pytest.mark.parametrize(
+    "path",
+    ["D:/tmp/x.txt", r"D:\tmp\x.txt", "file:///D:/tmp/x.txt", "/D:/tmp/x.txt"],
+)
+def test_split_path_windows_normalized(path: str):
+    assert FsspecStore("file")._split_path(path) == ("", "D:/tmp/x.txt")
+
+
+@pytest.mark.parametrize("to_path", [str, Path.as_posix, Path.as_uri])
+def test_local_round_trip(tmp_path: Path, to_path: Callable[[Path], str]):
+    fs = FsspecStore("file")
+
+    existing = tmp_path / "existing.txt"
+    existing.write_bytes(b"existing")
+    assert fs.exists(to_path(existing))
+    assert fs.cat_file(to_path(existing)) == b"existing"
+    assert fs.info(to_path(existing))["size"] == len(b"existing")
+    assert not fs.exists(to_path(tmp_path / "missing.txt"))
+
+    # Names returned from `ls` can be passed back in
+    names = fs.ls(to_path(tmp_path), detail=False)
+    assert [fs.cat_file(name) for name in names] == [b"existing"]
+
+    written = tmp_path / "written.txt"
+    fs.pipe_file(to_path(written), b"written")
+    assert written.read_bytes() == b"written"
 
 
 def test_list(
