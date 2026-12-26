@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import io
 import itertools
+import os
+import threading
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from obstore.exceptions import AlreadyExistsError
 from obstore.store import LocalStore, MemoryStore
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def test_put_non_multipart():
@@ -161,3 +168,120 @@ def test_put_multipart_buffer_local_store():
         store.put("big-data.txt", data, use_multipart=True, chunk_size=CHUNK_SIZE)
 
         assert store.get("big-data.txt").bytes() == data
+
+
+FILE_DATA = bytes(range(256)) * 1000
+UPLOADS = [
+    {"use_multipart": False},
+    {"use_multipart": True, "chunk_size": 100_000},
+    {"chunk_size": 100_000},
+    {},
+]
+
+
+class _ShortReads(io.RawIOBase):
+    """Returns less than asked for, as unbuffered files may."""
+
+    def __init__(self, data: bytes) -> None:
+        self.inner = io.BytesIO(data)
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        return self.inner.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self.inner.tell()
+
+    def readinto(self, buffer: bytearray | memoryview) -> int:
+        return self.inner.readinto(memoryview(buffer)[:12_345])
+
+
+class _ReusedBuffer(io.BytesIO):
+    """Returns the same buffer from every read, with new content."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.buffer = bytearray(50_000)
+
+    def read(self, size: int | None = -1) -> memoryview:  # type: ignore[override]
+        view = memoryview(self.buffer)
+        if size is not None and size >= 0:
+            view = view[:size]
+        return view[: self.readinto(view)]
+
+
+@pytest.mark.parametrize("kwargs", UPLOADS)
+def test_put_file(kwargs: dict[str, Any], tmp_path: Path):
+    path = tmp_path / "file"
+    path.write_bytes(FILE_DATA)
+    store = MemoryStore()
+
+    with path.open("rb") as file, path.open("rb", buffering=0) as unbuffered:
+        for source in [
+            path,
+            file,
+            unbuffered,
+            io.BytesIO(FILE_DATA),
+            _ShortReads(FILE_DATA),
+            _ReusedBuffer(FILE_DATA),
+        ]:
+            store.put("file", source, **kwargs)
+            assert store.get("file").bytes() == FILE_DATA
+
+
+@pytest.mark.parametrize("kwargs", UPLOADS)
+def test_put_file_from_position(kwargs: dict[str, Any]):
+    store = MemoryStore()
+    file = io.BytesIO(FILE_DATA)
+    file.seek(1000)
+    store.put("file", file, **kwargs)
+    assert store.get("file").bytes() == FILE_DATA[1000:]
+
+    # Nothing is left.
+    store.put("file", file, **kwargs)
+    assert store.get("file").bytes() == b""
+
+
+@pytest.mark.parametrize("kwargs", [*UPLOADS, {"mode": "create"}])
+def test_put_pipe(kwargs: dict[str, Any]):
+    """A pipe can't tell its size."""
+    store = MemoryStore()
+    read_fd, write_fd = os.pipe()
+
+    def feed() -> None:
+        with os.fdopen(write_fd, "wb") as file:
+            file.write(FILE_DATA)
+
+    thread = threading.Thread(target=feed)
+    thread.start()
+    with os.fdopen(read_fd, "rb") as file:
+        store.put("file", file, **kwargs)
+    thread.join()
+    assert store.get("file").bytes() == FILE_DATA
+
+
+@pytest.mark.parametrize("kwargs", UPLOADS)
+def test_put_file_error(kwargs: dict[str, Any]):
+    """If reading fails, nothing is uploaded."""
+
+    class Failing(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            if self.tell() > 0:
+                raise RuntimeError("read failed")
+            return super().read(min(size or 0, 1000))
+
+    store = MemoryStore()
+    with pytest.raises(RuntimeError, match="read failed"):
+        store.put("file", Failing(FILE_DATA), **kwargs)
+    with pytest.raises(FileNotFoundError):
+        store.head("file")
+
+
+def test_put_text_file():
+    with pytest.raises(TypeError, match="binary file-like object"):
+        MemoryStore().put("file", io.StringIO("text"))  # type: ignore[arg-type]

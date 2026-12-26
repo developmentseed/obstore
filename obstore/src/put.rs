@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use pyo3::types::PyDict;
 use pyo3::{intern, IntoPyObjectExt};
 use pyo3_async_runtimes::tokio::get_runtime;
 use pyo3_bytes::PyBytes;
-use pyo3_file::PyFileLikeObject;
+use pyo3_io::{PyBinaryRead, PyBinaryReadSeek};
 use pyo3_object_store::{PyObjectStore, PyObjectStoreResult, PyPath};
 
 use crate::attributes::PyAttributes;
@@ -64,40 +64,80 @@ impl<'py> FromPyObject<'_, 'py> for PyUpdateVersion {
 
 /// Sources to `put` that are pull-based. I.e. we can pull a specific number of bytes from them.
 pub(crate) enum PullSource {
-    File(BufReader<File>),
-    FileLike(PyFileLikeObject),
+    File(File),
+    /// Only has to support seeking if we need to know its size.
+    FileLike(PyBinaryRead),
 }
 
 impl PullSource {
-    /// Number of bytes in the file-like object
-    fn nbytes(&mut self) -> PyObjectStoreResult<usize> {
-        let origin_pos = self.stream_position()?;
-        let size = self.seek(SeekFrom::End(0))?;
-        self.seek(SeekFrom::Start(origin_pos))?;
-        Ok(size.try_into().unwrap())
+    /// The number of bytes left to read, or `None` if the source can't tell, like a pipe.
+    fn remaining(&mut self) -> PyObjectStoreResult<Option<usize>> {
+        fn remaining(mut file: impl Seek) -> std::io::Result<Option<usize>> {
+            let Ok(pos) = file.stream_position() else {
+                return Ok(None);
+            };
+            let Ok(end) = file.seek(SeekFrom::End(0)) else {
+                return Ok(None);
+            };
+            // This must not fail silently, or we would upload nothing.
+            file.seek(SeekFrom::Start(pos))?;
+            Ok(Some(end.saturating_sub(pos).try_into().unwrap()))
+        }
+
+        match self {
+            Self::File(f) => Ok(remaining(f)?),
+            Self::FileLike(f) => {
+                Python::attach(
+                    |py| match f.as_py_object().bind(py).extract::<PyBinaryReadSeek>() {
+                        Ok(file) => Ok(remaining(file.into_bound(py))?),
+                        Err(_) => Ok(None),
+                    },
+                )
+            }
+        }
     }
 
     /// Whether to use multipart uploads.
     fn use_multipart(&mut self, chunk_size: NonZeroUsize) -> PyObjectStoreResult<bool> {
-        Ok(self.nbytes()? > chunk_size.get())
+        // As for push-based sources, don't buffer data of unknown size into memory.
+        let remaining = self.remaining()?.unwrap_or(usize::MAX);
+        Ok(remaining > chunk_size.get())
     }
-}
 
-impl Read for PullSource {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Self::File(f) => f.read(buf),
-            Self::FileLike(f) => f.read(buf),
-        }
+    /// Read at most `size` bytes, or `None` at the end of the source.
+    ///
+    /// For a file-like object this keeps the `bytes` that Python returns instead of copying them.
+    fn read(&mut self, size: usize) -> PyObjectStoreResult<Option<Bytes>> {
+        let chunk = match self {
+            Self::File(f) => {
+                let mut buf = Vec::with_capacity(size);
+                f.take(size as u64).read_to_end(&mut buf)?;
+                Bytes::from(buf)
+            }
+            Self::FileLike(f) => Python::attach(|py| {
+                let bytes = f.bind(py).read_bytes(size)?;
+                Ok::<_, PyErr>(bytes.extract::<PyBytes>()?.into_inner())
+            })?,
+        };
+        Ok((!chunk.is_empty()).then_some(chunk))
     }
-}
 
-impl Seek for PullSource {
-    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
-        match self {
-            Self::File(f) => f.seek(pos),
-            Self::FileLike(f) => f.seek(pos),
+    /// The chunks that are left, of at most `size` bytes. Some sources, like sockets, return less.
+    fn chunks(&mut self, size: usize) -> impl Iterator<Item = PyObjectStoreResult<Bytes>> + '_ {
+        std::iter::from_fn(move || self.read(size).transpose())
+    }
+
+    fn read_all(&mut self) -> PyObjectStoreResult<PutPayload> {
+        let mut chunks = vec![];
+        // Usually this is everything.
+        if let Some(remaining) = self.remaining()? {
+            chunks.extend(self.read(remaining)?);
         }
+        // But a source can return less than asked for, not know its size, or grow in the meantime.
+        for chunk in self.chunks(1024 * 1024) {
+            chunks.push(chunk?);
+        }
+        Ok(PutPayload::from_iter(chunks))
     }
 }
 
@@ -225,11 +265,7 @@ impl PutInput {
     async fn read_all(&mut self) -> PyObjectStoreResult<PutPayload> {
         match self {
             Self::Buffer(buffer) => Ok(buffer.clone().into()),
-            Self::Pull(pull_source) => {
-                let mut buf = Vec::new();
-                pull_source.read_to_end(&mut buf)?;
-                Ok(Bytes::from(buf).into())
-            }
+            Self::Pull(pull_source) => pull_source.read_all(),
             Self::SyncPush(push_source) => push_source.read_all(),
             Self::AsyncPush(push_source) => push_source.read_all().await,
         }
@@ -242,23 +278,13 @@ impl<'py> FromPyObject<'_, 'py> for PutInput {
     fn extract(obj: Borrowed<'_, 'py, PyAny>) -> Result<Self, Self::Error> {
         let py = obj.py();
         if let Ok(path) = obj.extract::<PathBuf>() {
-            Ok(Self::Pull(PullSource::File(BufReader::new(File::open(
-                path,
-            )?))))
+            Ok(Self::Pull(PullSource::File(File::open(path)?)))
         } else if let Ok(buffer) = obj.extract::<PyBytes>() {
             Ok(Self::Buffer(buffer.into_inner()))
         }
         // Check for file-like object
         else if obj.hasattr(intern!(py, "read"))? && obj.hasattr(intern!(py, "seek"))? {
-            Ok(Self::Pull(PullSource::FileLike(
-                PyFileLikeObject::py_with_requirements(
-                    obj.as_any().clone(),
-                    true,
-                    false,
-                    true,
-                    false,
-                )?,
-            )))
+            Ok(Self::Pull(PullSource::FileLike(obj.extract()?)))
         }
         // Ensure we check _first_ for an async generator before a sync one
         else if obj.hasattr(intern!(py, "__aiter__"))? {
@@ -484,14 +510,9 @@ async fn write_multipart(
             }
         }
         PutInput::Pull(mut pull_reader) => {
-            let mut scratch_buffer = vec![0; chunk_size.get()];
-            loop {
-                let read_size = pull_reader.read(&mut scratch_buffer)?;
-                if read_size == 0 {
-                    break;
-                }
+            for chunk in pull_reader.chunks(chunk_size.get()) {
                 writer.wait_for_capacity(max_concurrency).await?;
-                writer.write(&scratch_buffer[0..read_size]);
+                writer.put(chunk?);
             }
         }
         PutInput::SyncPush(push_reader) => {

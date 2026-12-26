@@ -136,7 +136,8 @@ def put(
         path: The path within ObjectStore for where to save the file.
         file: The object to upload. Supports various input:
 
-            - A file-like object opened in binary read mode
+            - A file-like object opened in binary read mode. If it can't tell its size,
+              like a pipe, it is uploaded in parts.
             - A [`Path`][pathlib.Path] to a local file
             - A [`bytes`][] object.
             - An object implementing the Python [buffer
