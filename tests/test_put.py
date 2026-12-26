@@ -13,7 +13,13 @@ from obstore.exceptions import AlreadyExistsError
 from obstore.store import LocalStore, MemoryStore
 
 if TYPE_CHECKING:
+    import sys
     from pathlib import Path
+
+    if sys.version_info >= (3, 12):
+        from collections.abc import Buffer
+    else:
+        from typing_extensions import Buffer
 
 
 def test_put_non_multipart():
@@ -197,7 +203,7 @@ class _ShortReads(io.RawIOBase):
     def tell(self) -> int:
         return self.inner.tell()
 
-    def readinto(self, buffer: bytearray | memoryview) -> int:
+    def readinto(self, buffer: Buffer) -> int:
         return self.inner.readinto(memoryview(buffer)[:12_345])
 
 
