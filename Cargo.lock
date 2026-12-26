@@ -1491,7 +1491,7 @@ dependencies = [
  "pyo3-arrow",
  "pyo3-async-runtimes",
  "pyo3-bytes",
- "pyo3-file",
+ "pyo3-io",
  "pyo3-object_store",
  "reqwest 0.12.28",
  "tokio",
@@ -1706,11 +1706,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "pyo3-file"
-version = "0.17.0"
-source = "git+https://github.com/kylebarron/pyo3-file?rev=8ec53a9202aa36fc799094f39bc2982aa795b3ff#8ec53a9202aa36fc799094f39bc2982aa795b3ff"
+name = "pyo3-io"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "def7c13667aacb2de5bc7813bddcdc7d119754fc3e95d6f16e9a157011947593"
 dependencies = [
+ "libc",
  "pyo3",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
