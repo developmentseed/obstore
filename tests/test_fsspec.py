@@ -15,7 +15,7 @@ import pytest
 from fsspec.registry import _registry
 
 from obstore.fsspec import FsspecStore, register
-from obstore.store import LocalStore
+from obstore.store import LocalStore, MemoryStore
 from tests.conftest import TEST_BUCKET_NAME
 
 if TYPE_CHECKING:
@@ -173,6 +173,20 @@ def test_buffered_file_forwards_size_to_open_reader():
 
         data = file.read()
         assert len(data) == 500
+
+
+def test_recursive_rm_skips_virtual_directories():
+    fs = FsspecStore("abfss")
+    store = MemoryStore()
+    with patch.object(fs, "_construct_store", return_value=store):
+        fs.pipe_file("bucket/dir/nested/file", b"deep")
+        fs.pipe_file("bucket/other/file", b"keep")
+
+        with patch.object(store, "delete_async", wraps=store.delete_async) as delete:
+            fs.rm("bucket/dir", recursive=True)
+            delete.assert_called_once_with("dir/nested/file")
+            assert fs.cat_file("bucket/other/file") == b"keep"
+            assert not fs.exists("bucket/dir")
 
 
 def test_zipfile_write_mode():

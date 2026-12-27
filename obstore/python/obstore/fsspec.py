@@ -340,10 +340,41 @@ class FsspecStore(fsspec.asyn.AsyncFileSystem):
             **self._config_kwargs,
         )  # type: ignore (can't find overload)
 
-    async def _rm_file(self, path: str, **_kwargs: Any) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
+    async def _rm(
+        self,
+        path: str | list[str],
+        recursive: bool = False,
+        batch_size: int | None = None,
+        maxdepth: int | None = None,
+        **kwargs: Any,
+    ) -> list[None]:
+        return await super()._rm(
+            path,
+            recursive=recursive,
+            batch_size=batch_size,
+            maxdepth=maxdepth,
+            check_object=recursive
+            and self.protocol in {"abfs", "abfss", "adl", "az", "azure"},
+            **kwargs,
+        )
+
+    async def _rm_file(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self,
+        path: str,
+        *,
+        check_object: bool = False,
+        **_kwargs: Any,
+    ) -> None:
         bucket, path = self._split_path(path)
         store = self._construct_store(bucket)
-        return await store.delete_async(path)
+        if check_object:
+            # Recursive expansion includes virtual directory prefixes. Azure
+            # rejects DELETE for these, but a real object may share a prefix.
+            try:
+                await store.head_async(path)
+            except FileNotFoundError:
+                return
+        await store.delete_async(path)
 
     async def _cp_file(self, path1: str, path2: str, **_kwargs: Any) -> None:
         bucket1, path1_no_bucket = self._split_path(path1)
