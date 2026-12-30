@@ -200,3 +200,19 @@ def test_open_reader_with_prefix(minio_bucket: tuple[S3Config, ClientConfig]):
 
     file = obs.open_reader(store, "file1.txt")
     assert memoryview(data) == memoryview(file.read())
+
+
+def test_readlines_omits_trailing_empty_eof():
+    store = MemoryStore()
+    data = b"first\nsecond\n"
+    obs.put(store, "lines.txt", data)
+    obs.put(store, "empty.txt", b"")
+
+    assert [b.to_bytes() for b in obs.open_reader(store, "lines.txt").readlines()] == [
+        b"first\n",
+        b"second\n",
+    ]
+    assert [
+        b.to_bytes() for b in obs.open_reader(store, "lines.txt").readlines(100)
+    ] == [b"first\n", b"second\n"]
+    assert obs.open_reader(store, "empty.txt").readlines() == []

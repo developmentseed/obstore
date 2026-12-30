@@ -52,6 +52,7 @@ dev = [
     "types-boto3[s3,sts]>=1.36.23",
     "types-requests>=2.31.0.6",
     "urllib3>=2.0",
+    "s3fs>=2024.10.0",
 ]
 
 [tool.uv.workspace]

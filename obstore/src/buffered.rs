@@ -226,11 +226,11 @@ async fn readlines(reader: Arc<Mutex<BufReader>>, hint: i64) -> PyResult<Vec<PyB
         loop {
             let mut buf = String::new();
             let n = reader.read_line(&mut buf).await?;
-            lines.push(Bytes::from(buf.into_bytes()).into());
             // Ok(0) signifies EOF
             if n == 0 {
                 return Ok(lines);
             }
+            lines.push(Bytes::from(buf.into_bytes()).into());
         }
     } else {
         let mut lines = Vec::new();
@@ -242,12 +242,12 @@ async fn readlines(reader: Arc<Mutex<BufReader>>, hint: i64) -> PyResult<Vec<PyB
 
             let mut buf = String::new();
             let n = reader.read_line(&mut buf).await?;
-            byte_count += n;
-            lines.push(Bytes::from(buf.into_bytes()).into());
             // Ok(0) signifies EOF
             if n == 0 {
                 return Ok(lines);
             }
+            byte_count += n;
+            lines.push(Bytes::from(buf.into_bytes()).into());
         }
     }
 }
