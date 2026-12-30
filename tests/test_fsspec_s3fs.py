@@ -4,7 +4,7 @@ import gc
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from fsspec.registry import _registry
@@ -27,7 +27,7 @@ def cleanup_registry():
 
 def _make_pair(
     minio_bucket: tuple[S3Config, ClientConfig],
-) -> tuple[FsspecStore, s3fs.S3FileSystem, str]:
+) -> tuple[FsspecStore, Any, str]:
     s3_config, client_options = minio_bucket
     bucket = s3_config.get("bucket")
     assert bucket is not None
@@ -49,7 +49,7 @@ def _make_pair(
     return ob_fs, ref_fs, bucket
 
 
-def _normalize_detail(entries: list[dict[str, object]]) -> list[tuple[str, str, int]]:
+def _normalize_detail(entries: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
     return sorted(
         (str(e["name"]), str(e["type"]), int(e.get("size", 0) or 0)) for e in entries
     )
