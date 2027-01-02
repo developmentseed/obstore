@@ -7,7 +7,7 @@ There are two parts to `obstore`:
 
 ## Constructing a store
 
-You can use the top-level [`from_url`][obstore.store.from_url] function to construct a store from a top-level URL. Among others this supports `s3://bucket/path`, `gs://bucket/path`, `az://account/container/path`, and `https://mydomain/path`.
+You can use the top-level [`from_url`][obstore.store.from_url] function to construct a store from a top-level URL. Among others this supports `s3://bucket/path`, `gs://bucket/path`, `az://container/path` (with the storage account passed via `account_name` or the environment), and `https://mydomain/path`.
 
 Alternatively, you can construct a store directly:
 

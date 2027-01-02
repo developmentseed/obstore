@@ -742,8 +742,9 @@ def from_url(  # noqa: C901
     - `memory:///` -> [`MemoryStore`][obstore.store.MemoryStore]
     - `s3://bucket/path` -> [`S3Store`][obstore.store.S3Store] (also supports `s3a`)
     - `gs://bucket/path` -> [`GCSStore`][obstore.store.GCSStore]
-    - `az://account/container/path` -> [`AzureStore`][obstore.store.AzureStore] (also
-      supports `adl`, `azure`, `abfs`, `abfss`)
+    - `az://container/path` -> [`AzureStore`][obstore.store.AzureStore] (also
+      supports `adl`, `azure`, `abfs`, `abfss`; pass the storage account via
+      `account_name` or the environment)
     - `http://mydomain/path` -> [`HTTPStore`][obstore.store.HTTPStore]
     - `https://mydomain/path` -> [`HTTPStore`][obstore.store.HTTPStore]
 
